@@ -1,0 +1,311 @@
+<?php /* index.php - One-page Quiz App */ ?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Quiz Competition</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header>
+    <!-- Replace logo.png with your own image if you like -->
+    <img class="logo" src="qurtuba.webp" alt="Logo" />
+    <h1>QURTUBA University of Science and Information Technology</h1>
+
+    <nav>
+      <button data-target="home" class="nav-btn active">Home</button>
+      <button data-target="question" class="nav-btn">Question</button>
+      <button data-target="marks" class="nav-btn">Marks</button>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- HOME -->
+    <section id="home" class="card">
+      <h2>Welcome 👋</h2>
+      <p>This is a simple one-page Quiz Competition website.</p>
+      <ul>
+        <li>Use the <strong>Question</strong> tab to start the quiz.</li>
+        <li>You have <strong>30 seconds</strong> per question.</li>
+        <li>Choose an option: correct turns <span style="color:#16a34a;font-weight:700;">green</span>, wrong turns <span style="color:#dc2626;font-weight:700;">red</span>.</li>
+        <li>When time runs out, the quiz automatically moves to the next question.</li>
+      </ul>
+      <p class="footer-note">Your score updates live. You can move with Previous, Pause/Resume, and Next.</p>
+    </section>
+
+    <!-- QUESTION -->
+    <section id="question" class="card hidden">
+      <div class="quiz-header">
+        <div class="meta">
+          <span id="qIndex">Q 0</span> / <span id="qTotal">0</span>
+        </div>
+        <div class="timer">⏱ <span id="timeLeft">30</span>s</div>
+      </div>
+
+      <div id="questionText" class="question">Loading question…</div>
+
+      <div class="options" id="options">
+        <!-- buttons injected here -->
+      </div>
+
+      <div class="controls">
+        <button id="prevBtn">Previous</button>
+        <button id="pauseBtn">Pause</button>
+        <button id="nextBtn">Next</button>
+      </div>
+
+      <div class="footer-note" id="statusNote"></div>
+    </section>
+
+    <!-- MARKS -->
+    <section id="marks" class="card hidden">
+      <h2>Marks & Progress</h2>
+      <div class="stat-grid" style="margin-bottom:14px;">
+        <div class="stat">
+          <div class="big" id="statScore">0</div>
+          <div class="label">Score</div>
+        </div>
+        <div class="stat">
+          <div class="big" id="statCorrect">0</div>
+          <div class="label">Correct</div>
+        </div>
+        <div class="stat">
+          <div class="big" id="statWrong">0</div>
+          <div class="label">Wrong/Skipped</div>
+        </div>
+      </div>
+
+      <div class="progress" title="Completion">
+        <div class="bar" id="progressBar"></div>
+      </div>
+
+      <p class="footer-note">Keep going! Your best score awaits. 🚀</p>
+    </section>
+  </main>
+
+  <script>
+    // ---- SPA Nav ----
+    const navButtons = document.querySelectorAll('.nav-btn');
+    const sections = { home: document.getElementById('home'), question: document.getElementById('question'), marks: document.getElementById('marks') };
+    navButtons.forEach(btn => {
+      btn.addEventListener('click', () => {
+        navButtons.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        Object.values(sections).forEach(s => s.classList.add('hidden'));
+        sections[btn.dataset.target].classList.remove('hidden');
+      });
+    });
+
+    // ---- Quiz State ----
+    const qIndexEl = document.getElementById('qIndex');
+    const qTotalEl = document.getElementById('qTotal');
+    const questionTextEl = document.getElementById('questionText');
+    const optionsEl = document.getElementById('options');
+    const timeLeftEl = document.getElementById('timeLeft');
+    const statusNote = document.getElementById('statusNote');
+
+    const prevBtn = document.getElementById('prevBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const nextBtn = document.getElementById('nextBtn');
+
+    const statScore = document.getElementById('statScore');
+    const statCorrect = document.getElementById('statCorrect');
+    const statWrong = document.getElementById('statWrong');
+    const progressBar = document.getElementById('progressBar');
+
+    const DURATION = 30; // seconds per question
+
+    let questions = [];
+    let current = 0;
+    let timer = null;
+    let timeLeft = DURATION;
+    let paused = false;
+
+    let score = 0;
+    let correctCount = 0;
+    let wrongOrSkipped = 0;
+
+    // Track per-question answers for Previous navigation
+    // values: 'A'|'B'|'C'|'D'|null
+    let answersGiven = [];
+
+    function fetchQuestions() {
+      return fetch('api.php?action=list')
+        .then(r => r.json())
+        .then(data => {
+          questions = data.questions || [];
+          answersGiven = new Array(questions.length).fill(null);
+          qTotalEl.textContent = questions.length;
+          if (questions.length === 0) {
+            questionTextEl.textContent = 'No questions found in the database.';
+            optionsEl.innerHTML = '';
+            prevBtn.disabled = true; nextBtn.disabled = true; pauseBtn.disabled = true;
+          } else {
+            loadQuestion(0);
+          }
+        })
+        .catch(err => {
+          questionTextEl.textContent = 'Failed to load questions.';
+          console.error(err);
+        });
+    }
+
+    function loadQuestion(index) {
+      current = Math.max(0, Math.min(index, questions.length - 1));
+      const q = questions[current];
+      qIndexEl.textContent = `Q ${current + 1}`;
+      questionTextEl.textContent = q.question_text;
+
+      // Build options
+      optionsEl.innerHTML = '';
+      const opts = [
+        { key: 'A', text: q.option_a },
+        { key: 'B', text: q.option_b },
+        { key: 'C', text: q.option_c },
+        { key: 'D', text: q.option_d },
+      ];
+
+      const previouslyChosen = answersGiven[current];
+
+      opts.forEach(o => {
+        const btn = document.createElement('button');
+        btn.className = 'option-btn';
+        btn.dataset.key = o.key;
+        btn.textContent = `${o.key}. ${o.text}`;
+
+        if (previouslyChosen) {
+          // Reflect past choice styling
+          btn.classList.add('disabled');
+          if (o.key === previouslyChosen) {
+            btn.classList.add('selected');
+            if (previouslyChosen === q.answer) btn.classList.add('correct');
+            else btn.classList.add('wrong');
+          }
+        } else {
+          btn.addEventListener('click', () => selectOption(o.key));
+        }
+
+        optionsEl.appendChild(btn);
+      });
+
+      // Timer
+      resetTimer();
+      statusNote.textContent = '';
+      prevBtn.disabled = (current === 0);
+      nextBtn.disabled = (current === questions.length - 1 && previouslyChosen !== null);
+      // If we are on last question and it is unanswered, still allow Next? We'll let it disable only when answered.
+      updateMarksUI();
+    }
+
+    function resetTimer() {
+      clearInterval(timer);
+      timeLeft = DURATION;
+      paused = false;
+      pauseBtn.textContent = 'Pause';
+      timeLeftEl.textContent = timeLeft;
+
+      // If this question already answered, stop the timer
+      if (answersGiven[current] !== null) {
+        timeLeftEl.textContent = '-';
+        return;
+      }
+
+      timer = setInterval(() => {
+        if (!paused) {
+          timeLeft--;
+          timeLeftEl.textContent = timeLeft;
+          if (timeLeft <= 0) {
+            clearInterval(timer);
+            timeLeftEl.textContent = '0';
+            handleTimeout();
+          }
+        }
+      }, 1000);
+    }
+
+    function selectOption(choice) {
+      const q = questions[current];
+      const isCorrect = (choice === q.answer);
+
+      // Save answer if not already answered
+      if (answersGiven[current] === null) {
+        answersGiven[current] = choice;
+        if (isCorrect) {
+          score += 1;
+          correctCount += 1;
+        } else {
+          wrongOrSkipped += 1;
+        }
+      }
+
+      // Visual feedback
+      [...optionsEl.children].forEach(btn => {
+        btn.classList.add('disabled');
+        if (btn.dataset.key === choice) {
+          btn.classList.add('selected');
+          btn.classList.add(isCorrect ? 'correct' : 'wrong');
+        }
+      });
+
+      clearInterval(timer);
+      timeLeftEl.textContent = '-';
+      statusNote.textContent = isCorrect ? 'Correct! 🎉' : `Wrong! Correct answer is ${q.answer}.`;
+
+      updateMarksUI();
+      // Enable Next if there is another question
+      nextBtn.disabled = (current >= questions.length - 1);
+    }
+
+    function handleTimeout() {
+      // If still unanswered
+      if (answersGiven[current] === null) {
+        answersGiven[current] = null; // explicit
+        wrongOrSkipped += 1;
+        statusNote.textContent = 'Time up! Moving to next question…';
+        updateMarksUI();
+
+        // Auto-move to next if available
+        setTimeout(() => {
+          if (current < questions.length - 1) {
+            loadQuestion(current + 1);
+          } else {
+            statusNote.textContent = 'Quiz finished.';
+            nextBtn.disabled = true;
+          }
+        }, 600);
+      }
+    }
+
+    function updateMarksUI() {
+      statScore.textContent = score;
+      statCorrect.textContent = correctCount;
+      statWrong.textContent = wrongOrSkipped;
+      const attempted = correctCount + wrongOrSkipped;
+      const total = questions.length || 1;
+      const pct = Math.round((attempted / total) * 100);
+      progressBar.style.width = pct + '%';
+    }
+
+    // Controls
+    prevBtn.addEventListener('click', () => {
+      if (current > 0) loadQuestion(current - 1);
+    });
+
+    nextBtn.addEventListener('click', () => {
+      if (current < questions.length - 1) loadQuestion(current + 1);
+    });
+
+    pauseBtn.addEventListener('click', () => {
+      // Only works when unanswered
+      if (answersGiven[current] !== null) return;
+      paused = !paused;
+      pauseBtn.textContent = paused ? 'Resume' : 'Pause';
+    });
+
+    // Boot
+    fetchQuestions();
+  </script>
+</body>
+</html>
